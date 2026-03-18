@@ -1,10 +1,9 @@
+# Password data file (sensitive)
 neddih.txt
+*_backup_*.txt
+
+# Build artifacts
+/target
+
+# Archives
 *.zip
-
-/build
-/dist
-/sdrowssap
-
-__pycache__
-
-/venv
