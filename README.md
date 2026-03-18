@@ -22,59 +22,35 @@ To install and use this app:
 git clone https://github.com/ColeBallard/basic-password-manager.git
 ```
 
-2. Download [Python 3.12](https://www.python.org/downloads/). (Other versions will likely work fine).
+2. Install [Rust](https://www.rust-lang.org/tools/install).
 
-3. Create the Virtual Environment.
+3. Build the app.
 
 ```shell
-python -m venv venv
+cargo build --release
 ```
 
-4. Activate the Virtual Environment.
-
-Windows (Command Prompt):
+4. Run the app.
 
 ```shell
-venv\Scripts\activate
+cargo run --release
 ```
 
-Windows (PowerShell):
+Or run the built executable directly:
+
+Windows:
 
 ```shell
-venv\Scripts\Activate.ps1
+.\target\release\sdrowssap.exe
 ```
 
 macOS/Linux:
 
 ```shell
-source venv/bin/activate
+./target/release/sdrowssap
 ```
 
-5. Install the requirements.
-
-```shell
-pip install -r requirements.txt
-```
-
-6. Run the app.
-
-```shell
-python sdrowssap.py
-```
-
-7. Create an executable and move it to your desired location.
-
-```shell
-pyinstaller sdrowssap.spec
-```
-
-8. Run the app.
-
-```shell
-sdrowssap.exe
-```
-
-9. Either import a text file of passwords or create a new one by entering in a master password in the text box and pressing Go.
+5. Either import a text file of passwords or create a new one by entering in a master password in the text box and pressing Go.
 
 ## Import Text File
 
