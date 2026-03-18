@@ -1,0 +1,21 @@
+[package]
+name = "sdrowssap"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+winres = "0.1"
+
+[dependencies]
+aes = "0.8.4"
+arboard = "3.6.1"
+base64 = "0.22.1"
+cbc = "0.1.2"
+eframe = "0.33.3"
+egui = { version = "0.33.3", features = ["default"] }
+image = { version = "0.25.10", default-features = false, features = ["ico", "png"] }
+pbkdf2 = "0.12.2"
+rand = "0.10.0"
+rfd = "0.17.2"
+sha1 = "0.10.6"
+sha2 = "0.10.9"
