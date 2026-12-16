@@ -1,5 +1,5 @@
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use cbc::cipher::block_padding::NoPadding;
 use pbkdf2::pbkdf2_hmac;
 use rand::RngExt;
@@ -7,6 +7,37 @@ use sha1::Sha1;
 
 type Aes256CbcEnc = cbc::Encryptor<aes::Aes256>;
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
+
+/// Iteration count for the on-disk key derivation. Do not change this in a
+/// patch that still has to open existing vault files.
+pub const PBKDF2_ITERATIONS: u32 = 1_000_000;
+
+pub(crate) fn zeroize_bytes(bytes: &mut [u8]) {
+    for byte in bytes {
+        *byte = 0;
+    }
+}
+
+pub(crate) fn zeroize_string(value: &mut String) {
+    // SAFETY: 0x00 is valid UTF-8, so the string stays well-formed until clear.
+    unsafe {
+        for byte in value.as_mut_vec() {
+            *byte = 0;
+        }
+    }
+    value.clear();
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
 
 /// Cryptographic operations compatible with the Python PCrypt class
 pub struct PCrypt {
@@ -16,7 +47,10 @@ pub struct PCrypt {
 
 impl PCrypt {
     pub fn new() -> Self {
-        Self { key: None, salt: None }
+        Self {
+            key: None,
+            salt: None,
+        }
     }
 
     /// Generate a random 16-byte salt
@@ -44,7 +78,7 @@ impl PCrypt {
     pub fn derive_key(&mut self, pin: &str) {
         let salt = self.salt.unwrap_or([0u8; 16]); // Use stored salt or legacy static salt
         let mut key = [0u8; 32];
-        pbkdf2_hmac::<Sha1>(pin.as_bytes(), &salt, 1_000_000, &mut key);
+        pbkdf2_hmac::<Sha1>(pin.as_bytes(), &salt, PBKDF2_ITERATIONS, &mut key);
         self.key = Some(key);
     }
 
@@ -52,7 +86,50 @@ impl PCrypt {
     pub fn derive_key_legacy(&mut self, pin: &str) {
         let salt = [0u8; 16]; // Static salt for legacy files
         let mut key = [0u8; 32];
-        pbkdf2_hmac::<Sha1>(pin.as_bytes(), &salt, 1_000_000, &mut key);
+        pbkdf2_hmac::<Sha1>(pin.as_bytes(), &salt, PBKDF2_ITERATIONS, &mut key);
+        self.key = Some(key);
+    }
+
+    /// Check a master password against the key already in memory.
+    ///
+    /// Used when the desktop session is unlocked and the browser asks to
+    /// unlock the same vault. A mismatch leaves the current key in place.
+    pub fn verify_pin(&self, pin: &str) -> bool {
+        let Some(current) = self.key else {
+            return false;
+        };
+        let salt = self.salt.unwrap_or([0u8; 16]);
+        let mut derived = [0u8; 32];
+        pbkdf2_hmac::<Sha1>(pin.as_bytes(), &salt, PBKDF2_ITERATIONS, &mut derived);
+        let matches = constant_time_eq(&derived, &current);
+        zeroize_bytes(&mut derived);
+        matches
+    }
+
+    /// Drop the key and salt, overwriting the bytes first.
+    pub fn clear(&mut self) {
+        if let Some(key) = self.key.as_mut() {
+            zeroize_bytes(key);
+        }
+        if let Some(salt) = self.salt.as_mut() {
+            zeroize_bytes(salt);
+        }
+        self.key = None;
+        self.salt = None;
+    }
+
+    pub(crate) fn key_material(&self) -> (Option<[u8; 32]>, Option<[u8; 16]>) {
+        (self.key, self.salt)
+    }
+
+    pub(crate) fn restore_key_material(&mut self, key: Option<[u8; 32]>, salt: Option<[u8; 16]>) {
+        self.clear();
+        self.key = key;
+        self.salt = salt;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_raw_key(&mut self, key: [u8; 32]) {
         self.key = Some(key);
     }
 
@@ -109,15 +186,19 @@ impl PCrypt {
 
         // Remove PKCS7 padding
         if decrypted.is_empty() {
+            zeroize_bytes(&mut buf);
             return Some(String::new());
         }
         let pad_len = *decrypted.last()? as usize;
         if pad_len > 16 || pad_len > decrypted.len() {
+            zeroize_bytes(&mut buf);
             return None;
         }
         let unpadded = &decrypted[..decrypted.len() - pad_len];
 
-        String::from_utf8(unpadded.to_vec()).ok()
+        let text = String::from_utf8(unpadded.to_vec()).ok();
+        zeroize_bytes(&mut buf);
+        text
     }
 }
 
@@ -127,3 +208,56 @@ impl Default for PCrypt {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keyed() -> PCrypt {
+        let mut crypto = PCrypt::new();
+        crypto.set_raw_key([7u8; 32]);
+        crypto
+    }
+
+    #[test]
+    fn iteration_count_stays_compatible_with_existing_vaults() {
+        assert_eq!(PBKDF2_ITERATIONS, 1_000_000);
+    }
+
+    #[test]
+    fn encrypt_roundtrip_covers_padding_lengths() {
+        let crypto = keyed();
+        for plaintext in [
+            "",
+            "a",
+            "0123456789abcde",
+            "0123456789abcdef",
+            "päss wörd 🔑",
+        ] {
+            let (iv, ciphertext) = crypto.encrypt_data(plaintext).unwrap();
+            assert_eq!(
+                crypto.decrypt_data(&iv, &ciphertext).as_deref(),
+                Some(plaintext)
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_key_does_not_return_the_plaintext() {
+        let crypto = keyed();
+        let (iv, ciphertext) = crypto.encrypt_data("correct horse").unwrap();
+        let mut other = PCrypt::new();
+        other.set_raw_key([8u8; 32]);
+        assert_ne!(
+            other.decrypt_data(&iv, &ciphertext).as_deref(),
+            Some("correct horse")
+        );
+    }
+
+    #[test]
+    fn clear_removes_the_key() {
+        let mut crypto = keyed();
+        crypto.clear();
+        assert!(!crypto.has_key());
+        assert!(crypto.encrypt_data("x").is_none());
+    }
+}

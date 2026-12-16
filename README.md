@@ -4,17 +4,33 @@
 
 Basic password management tool for storing and retrieving encrypted passwords.
 
+The desktop window is the default. A localhost web UI is optional. Both use the same vault file (`neddih.txt` on Windows, `.neddih.txt` on macOS and Linux) next to the executable. The on-disk format is unchanged.
+
 ## Features
 
-- simple window UI (User Interface) that hides password values
-- add, edit, and search for passwords
-- automatically add passwords to clipboard by clicking on the designated row in the password list
-- import text file of passwords
-- encryption using AES (Advanced Encryption Standard) based on master user passcode
+- desktop window that hides password values
+- optional web UI on `127.0.0.1`, opened from **Tools → Web UI** or with `--web`
+- add, edit, delete, and search for passwords
+- copy a value by clicking its row in the desktop window, or with Reveal and Copy in the web UI
+- import a text file of passwords
+- change the master password (the previous vault file is kept, with a timestamp)
+- encryption using AES, with a key derived from the master password
+
+## Download
+
+Prebuilt executables are on the [Releases](https://github.com/ColeBallard/basic-password-manager/releases) page.
+
+- Pushes to `main` update the **continuous** release.
+- Version tags (`v*`) publish a release for that tag.
+- Pull requests upload binaries as artifacts on the Build workflow. Open the pull request's checks, select the Build run, and download the artifact. The Windows executable is `sdrowssap-windows-x86_64.exe` (the release build, with the application icon).
+
+The program is named `sdrowssap` (`sdrowssap.exe` on Windows).
+
+## Requirements
+
+[Rust](https://www.rust-lang.org/tools/install) **1.88** or newer. `rust-toolchain.toml` pins 1.88.0, which `rustup` will install for this project. egui 0.33 needs that toolchain.
 
 ## Usage
-
-To install and use this app:
 
 1. Clone the repository.
 
@@ -22,21 +38,19 @@ To install and use this app:
 git clone https://github.com/ColeBallard/basic-password-manager.git
 ```
 
-2. Install [Rust](https://www.rust-lang.org/tools/install).
-
-3. Build the app.
+2. Build the app.
 
 ```shell
 cargo build --release
 ```
 
-4. Run the app.
+3. Run the desktop window.
 
 ```shell
 cargo run --release
 ```
 
-Or run the built executable directly:
+Or run the built executable:
 
 Windows:
 
@@ -50,7 +64,51 @@ macOS/Linux:
 ./target/release/sdrowssap
 ```
 
-5. Either import a text file of passwords or create a new one by entering in a master password in the text box and pressing Go.
+4. Enter a master password and press Go. Import a text file first if you already have one.
+
+### Web UI
+
+Serve the same vault in a browser instead of opening the desktop window:
+
+```shell
+cargo run --release -- --web
+```
+
+From a built executable:
+
+```shell
+sdrowssap --web
+```
+
+Windows:
+
+```shell
+sdrowssap.exe --web
+```
+
+While the desktop window is open, choose **Tools → Web UI**. That serves the vault from the same process and opens your browser. Closing the window stops that server.
+
+`--help` prints the flags.
+
+The program listens on `127.0.0.1` and port `0`, so the operating system picks a free port. It prints the full URL to the console and opens it when a browser is available:
+
+```text
+Web UI: http://127.0.0.1:<port>/s/<token>/
+```
+
+`<token>` is a random value created for that process. Pages and API calls have to use that path. The browser session still asks for the master password before it shows the vault. Logout, Ctrl-C, and closing the desktop app clear the decrypted passwords and the encryption key from memory.
+
+The web UI can unlock, search, add, edit, delete, reveal, copy, and change the master password.
+
+### Security
+
+- The server binds only to `127.0.0.1`, never to all interfaces.
+- A random per-process token is part of the URL. Requests without it are rejected, so another website cannot call the API just because it knows the port.
+- `Host`, `Origin`, and `Sec-Fetch-Site` are checked. That blocks DNS rebinding and cross-site browser requests. Mutations require a matching `Origin`.
+- Request bodies are not written to the log. The console line with the URL is the one place the token is printed, so you can open the page.
+- Logout and shutdown clear decrypted entries and the key.
+- Traffic is HTTP because it never leaves this computer. Do not tunnel the port or share the URL. Anyone who can open that URL can try the master password.
+- The desktop window and a **Tools → Web UI** session share memory, so edits show up in both. A separate `sdrowssap --web` process has its own memory and its own copy of the file. Editing in two processes at once can overwrite changes. Use one at a time.
 
 ## Import Text File
 
@@ -58,7 +116,7 @@ To use the Import feature:
 
 1. Create a text file that contains all of your passwords in the following schema:
 
-```
+```text
 service
 attribute - value
 
@@ -74,7 +132,7 @@ attribute - value
 
 2. Ensure that between each attribute and value is a dash with spaces around it and between each service group is a new line.
 
-3. Save the text file, then run **main.exe**.
+3. Save the text file, then run `sdrowssap` (or `sdrowssap.exe` on Windows).
 
 4. Press the Import button and select your password text file.
 
@@ -84,12 +142,15 @@ attribute - value
 
 7. To copy the value to your clipboard, click the row where the attribute and value is at.
 
+## Tests
+
+```shell
+cargo test
+```
+
 ## Future Features
 
-- button to let user see password values instead of masking them
-  - starts off by default
-- button to let user change master passcode
-  - maintains file with old passcode by duplicating encrypted text file with timestamp
+- button to let user see password values instead of masking them in the desktop window
 - button to let user export into a decrypted text file
 - more advanced searching
   - possibly search by attribute name

@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>sdrowssap</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #12151a;
+      --card: #1c222b;
+      --text: #eef2f6;
+      --muted: #c5ced8;
+      --line: #3a4452;
+      --accent: #2f6fe4;
+      --danger: #b42323;
+      --input: #0e1217;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.45 ui-sans-serif, system-ui, sans-serif;
+    }
+    main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; }
+    h2 { font-size: 1.05rem; margin: 0 0 8px; }
+    p { margin: 8px 0; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 16px;
+    }
+    label { display: block; margin: 12px 0 4px; }
+    input {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--input);
+      color: var(--text);
+      font: inherit;
+    }
+    button {
+      font: inherit;
+      border: 0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+    }
+    button.secondary { background: #2c3644; color: var(--text); }
+    button.danger { background: var(--danger); color: #fff; }
+    button:disabled { opacity: 0.65; cursor: wait; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .muted { color: var(--muted); }
+    .error { color: #ffd0d0; }
+    .service { border-top: 1px solid var(--line); padding: 10px 0; }
+    .secret { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      background: #243041;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 14px;
+      max-width: min(480px, calc(100% - 32px));
+    }
+    :focus-visible { outline: 2px solid #9ec1ff; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main id="app"></main>
+  <script>
+    const state = {
+      view: "lock",
+      error: "",
+      toast: "",
+      toastTimer: 0,
+      services: [],
+      query: "",
+      revealed: {},
+      busy: false,
+    };
+
+    function basePath() {
+      return location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+    }
+
+    function el(tag, props, children) {
+      const node = document.createElement(tag);
+      props = props || {};
+      Object.keys(props).forEach(function (key) {
+        const value = props[key];
+        if (key === "class") node.className = value;
+        else if (key === "text") node.textContent = value;
+        else if (key.slice(0, 2) === "on" && typeof value === "function") node.addEventListener(key.slice(2), value);
+        else if (value === true) node.setAttribute(key, "");
+        else if (value !== false && value !== null && value !== undefined) node.setAttribute(key, value);
+      });
+      (children || []).forEach(function (child) {
+        if (child) node.append(child);
+      });
+      return node;
+    }
+
+    function showToast(message) {
+      state.toast = message;
+      window.clearTimeout(state.toastTimer);
+      renderToast();
+      state.toastTimer = window.setTimeout(function () {
+        state.toast = "";
+        renderToast();
+      }, 3000);
+    }
+
+    function renderToast() {
+      let node = document.getElementById("toast");
+      if (!state.toast) {
+        if (node) node.remove();
+        return;
+      }
+      if (!node) {
+        node = el("div", { id: "toast", class: "toast", role: "status" });
+        document.body.append(node);
+      }
+      node.textContent = state.toast;
+    }
+
+    async function api(path, options) {
+      options = options || {};
+      const response = await fetch(basePath() + path, {
+        method: options.method || "GET",
+        headers: { "Content-Type": "application/json" },
+        body: options.body || null,
+      });
+      const text = await response.text();
+      let data = {};
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch (err) {
+          data = { error: "Unexpected response from the local app." };
+        }
+      }
+      if (!response.ok) {
+        const error = new Error(data.error || "Request failed.");
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    }
+
+    function goToLock(message) {
+      state.view = "lock";
+      state.error = message || "";
+      state.services = [];
+      state.revealed = {};
+      state.query = "";
+      render();
+    }
+
+    async function loadServices() {
+      const data = await api("api/services");
+      state.services = data.services || [];
+    }
+
+    function filteredServices() {
+      const query = state.query.toLowerCase();
+      if (!query) return state.services;
+      return state.services.filter(function (service) {
+        return service.name.toLowerCase().indexOf(query) !== -1;
+      });
+    }
+
+    function render() {
+      const app = document.getElementById("app");
+      app.replaceChildren();
+      app.append(el("h1", { text: "sdrowssap" }));
+      if (state.view === "lock") renderLock(app);
+      else if (state.view === "edit") renderEdit(app);
+      else if (state.view === "password") renderPassword(app);
+      else renderMain(app);
+      renderToast();
+    }
+
+    function renderLock(app) {
+      app.append(el("p", { class: "muted", text: "Enter the master password to unlock this browser session. The page is only served on this computer." }));
+      const error = state.error ? el("p", { class: "error", role: "alert", text: state.error }) : null;
+      const password = el("input", { id: "master", type: "password", name: "password", autocomplete: "current-password", required: true });
+      const button = el("button", { type: "submit", text: state.busy ? "Unlocking…" : "Unlock", disabled: state.busy });
+      const form = el("form", { class: "card" }, [
+        error,
+        el("label", { for: "master", text: "Master password" }),
+        password,
+        el("div", { class: "row" }, [button]),
+      ]);
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (state.busy) return;
+        state.busy = true;
+        const entered = password.value;
+        password.value = "";
+        render();
+        try {
+          await api("api/unlock", { method: "POST", body: JSON.stringify({ password: entered }) });
+          state.error = "";
+          state.view = "main";
+          await loadServices();
+        } catch (err) {
+          state.error = err.message;
+          state.view = "lock";
+        } finally {
+          state.busy = false;
+          render();
+          const field = document.getElementById("master");
+          if (field) field.focus();
+        }
+      });
+      app.append(form);
+    }
+
+    function renderMain(app) {
+      const search = el("input", {
+        id: "search",
+        type: "search",
+        placeholder: "Search services",
+        value: state.query,
+        autocomplete: "off",
+      });
+      search.addEventListener("input", function () {
+        state.query = search.value;
+        paintServices();
+      });
+      app.append(el("div", { class: "row" }, [
+        el("button", { type: "button", text: "Add service", onclick: function () { openEditor(null); } }),
+        el("button", { type: "button", class: "secondary", text: "Change master password", onclick: function () { state.view = "password"; state.error = ""; render(); } }),
+        el("button", { type: "button", class: "secondary", text: "Logout", onclick: logout }),
+      ]));
+      app.append(el("div", { class: "card" }, [
+        el("label", { for: "search", text: "Search" }),
+        search,
+        el("div", { id: "services" }),
+      ]));
+      paintServices();
+    }
+
+    function paintServices() {
+      const host = document.getElementById("services");
+      if (!host) return;
+      host.replaceChildren();
+      const services = filteredServices();
+      if (!services.length) {
+        host.append(el("p", { class: "muted", text: state.services.length ? "No matching services." : "No services yet." }));
+        return;
+      }
+      services.forEach(function (service) {
+        const block = el("section", { class: "service" });
+        block.append(el("div", { class: "row" }, [
+          el("strong", { text: service.name }),
+          el("button", { type: "button", class: "secondary", text: "Edit", onclick: function () { openEditor(service.name); } }),
+          el("button", { type: "button", class: "danger", text: "Delete", onclick: function () { removeService(service.name); } }),
+        ]));
+        (service.fields || []).forEach(function (field, index) {
+          const key = service.name + "\n" + index;
+          const shown = Object.prototype.hasOwnProperty.call(state.revealed, key);
+          const valueText = shown ? state.revealed[key] : (field.masked || "");
+          const line = el("div", { class: "row" }, [
+            el("span", { text: field.attribute + ": " }),
+            el("span", { class: "secret", text: valueText }),
+          ]);
+          if (field.masked) {
+            line.append(el("button", {
+              type: "button",
+              class: "secondary",
+              text: shown ? "Hide" : "Reveal",
+              onclick: function () { toggleReveal(service.name, index, key); },
+            }));
+            line.append(el("button", {
+              type: "button",
+              class: "secondary",
+              text: "Copy",
+              onclick: function () { copyField(service.name, index, key); },
+            }));
+          }
+          block.append(line);
+        });
+        host.append(block);
+      });
+    }
+
+    async function toggleReveal(service, index, key) {
+      if (Object.prototype.hasOwnProperty.call(state.revealed, key)) {
+        delete state.revealed[key];
+        paintServices();
+        return;
+      }
+      try {
+        const data = await api("api/reveal", {
+          method: "POST",
+          body: JSON.stringify({ service: service, field: index }),
+        });
+        state.revealed[key] = data.value || "";
+        paintServices();
+      } catch (err) {
+        if (err.status === 401) goToLock(err.message);
+        else showToast(err.message);
+      }
+    }
+
+    async function copyField(service, index, key) {
+      try {
+        let value = state.revealed[key];
+        if (value === undefined) {
+          const data = await api("api/reveal", {
+            method: "POST",
+            body: JSON.stringify({ service: service, field: index }),
+          });
+          value = data.value || "";
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(value);
+          showToast("Value copied to clipboard.");
+        } else {
+          state.revealed[key] = value;
+          paintServices();
+          showToast("Clipboard is unavailable. The value is revealed instead.");
+        }
+      } catch (err) {
+        if (err.status === 401) goToLock(err.message);
+        else showToast(err.message);
+      }
+    }
+
+    async function removeService(name) {
+      if (!window.confirm("Delete \"" + name + "\"?")) return;
+      try {
+        await api("api/delete", { method: "POST", body: JSON.stringify({ name: name }) });
+        state.revealed = {};
+        await loadServices();
+        showToast("Deleted \"" + name + "\".");
+        paintServices();
+      } catch (err) {
+        if (err.status === 401) goToLock(err.message);
+        else showToast(err.message);
+      }
+    }
+
+    async function openEditor(name) {
+      state.error = "";
+      if (!name) {
+        state.form = { name: "", replacing: null, fields: [{ attribute: "", value: "" }] };
+        state.view = "edit";
+        render();
+        return;
+      }
+      try {
+        const data = await api("api/service", { method: "POST", body: JSON.stringify({ name: name }) });
+        const fields = (data.fields && data.fields.length) ? data.fields : [{ attribute: "", value: "" }];
+        state.form = { name: data.name || name, replacing: data.name || name, fields: fields };
+        state.view = "edit";
+        render();
+      } catch (err) {
+        if (err.status === 401) goToLock(err.message);
+        else showToast(err.message);
+      }
+    }
+
+    function renderEdit(app) {
+      const formState = state.form;
+      const error = state.error ? el("p", { class: "error", role: "alert", text: state.error }) : null;
+      const name = el("input", { id: "service-name", value: formState.name, autocomplete: "off", required: true });
+      const fieldsHost = el("div");
+      function paintFields() {
+        fieldsHost.replaceChildren();
+        formState.fields.forEach(function (field, index) {
+          const attribute = el("input", { value: field.attribute, autocomplete: "off", "aria-label": "Attribute" });
+          const value = el("input", { value: field.value, autocomplete: "off", "aria-label": "Value" });
+          attribute.addEventListener("input", function () { formState.fields[index].attribute = attribute.value; });
+          value.addEventListener("input", function () { formState.fields[index].value = value.value; });
+          fieldsHost.append(el("div", { class: "row" }, [attribute, value]));
+        });
+      }
+      paintFields();
+      const form = el("form", { class: "card" }, [
+        el("h2", { text: formState.replacing ? "Edit service" : "Add service" }),
+        error,
+        el("label", { for: "service-name", text: "Service name" }),
+        name,
+        el("p", { class: "muted", text: "Service names are stored in lowercase." }),
+        fieldsHost,
+        el("div", { class: "row" }, [
+          el("button", { type: "button", class: "secondary", text: "Add field", onclick: function () {
+            formState.fields.push({ attribute: "", value: "" });
+            paintFields();
+          } }),
+          el("button", { type: "button", class: "secondary", text: "Remove field", onclick: function () {
+            if (formState.fields.length <= 1) {
+              state.error = "Cannot remove last field.";
+              render();
+              return;
+            }
+            formState.fields.pop();
+            paintFields();
+          } }),
+          el("button", { type: "submit", text: "Save" }),
+          el("button", { type: "button", class: "secondary", text: "Back", onclick: function () { state.view = "main"; state.error = ""; render(); } }),
+        ]),
+      ]);
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        formState.name = name.value;
+        try {
+          await api("api/services", {
+            method: "POST",
+            body: JSON.stringify({
+              name: formState.name,
+              replacing: formState.replacing,
+              fields: formState.fields,
+            }),
+          });
+          state.revealed = {};
+          state.error = "";
+          state.view = "main";
+          await loadServices();
+          showToast("Saved.");
+          render();
+        } catch (err) {
+          if (err.status === 401) goToLock(err.message);
+          else {
+            state.error = err.message;
+            render();
+          }
+        }
+      });
+      app.append(form);
+    }
+
+    function renderPassword(app) {
+      const error = state.error ? el("p", { class: "error", role: "alert", text: state.error }) : null;
+      const next = el("input", { id: "new-password", type: "password", autocomplete: "new-password", required: true });
+      const confirm = el("input", { id: "confirm-password", type: "password", autocomplete: "new-password", required: true });
+      const form = el("form", { class: "card" }, [
+        el("h2", { text: "Change master password" }),
+        error,
+        el("label", { for: "new-password", text: "New master password" }),
+        next,
+        el("label", { for: "confirm-password", text: "Confirm new master password" }),
+        confirm,
+        el("div", { class: "row" }, [
+          el("button", { type: "submit", text: "Change password" }),
+          el("button", { type: "button", class: "secondary", text: "Cancel", onclick: function () { state.view = "main"; state.error = ""; render(); } }),
+        ]),
+        el("p", { class: "muted", text: "This re-encrypts the vault. The previous file is kept next to it with a timestamp." }),
+      ]);
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const password = next.value;
+        const confirmation = confirm.value;
+        next.value = "";
+        confirm.value = "";
+        try {
+          const data = await api("api/change-password", {
+            method: "POST",
+            body: JSON.stringify({ password: password, confirm: confirmation }),
+          });
+          state.error = "";
+          state.view = "main";
+          showToast(data.message || "Master password changed.");
+          render();
+        } catch (err) {
+          if (err.status === 401) goToLock(err.message);
+          else {
+            state.error = err.message;
+            render();
+          }
+        }
+      });
+      app.append(form);
+    }
+
+    async function logout() {
+      try {
+        await api("api/logout", { method: "POST", body: "{}" });
+      } catch (err) {
+        // Still leave the unlocked view if the app is already gone.
+      }
+      goToLock("");
+    }
+
+    async function boot() {
+      try {
+        const status = await api("api/status");
+        if (status.unlocked) {
+          state.view = "main";
+          await loadServices();
+        }
+      } catch (err) {
+        state.error = err.message;
+      }
+      render();
+    }
+
+    boot();
+  </script>
+</body>
+</html>
