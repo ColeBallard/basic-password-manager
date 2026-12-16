@@ -1,6 +1,8 @@
 # Password data file (sensitive)
 neddih.txt
+.neddih.txt
 *_backup_*.txt
+*_before_password_change_*.txt
 
 # Build artifacts
 /target
