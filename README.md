@@ -20,9 +20,9 @@ The desktop window is the default. A localhost web UI is optional. Both use the 
 
 Prebuilt executables are on the [Releases](https://github.com/ColeBallard/basic-password-manager/releases) page.
 
-- Pushes to `main` update the **continuous** release.
-- Version tags (`v*`) publish a release for that tag.
-- Pull requests upload binaries as artifacts on the Build workflow. Open the pull request's checks, select the Build run, and download the artifact. The Windows executable is `sdrowssap-windows-x86_64.exe` (the release build, with the application icon).
+- Every push to `main` publishes a normal GitHub Release tagged `v<version>-build.<run>`. `<version>` is the `version` in `Cargo.toml` (currently `0.1.0`), and `<run>` is the GitHub Actions run number. The release is marked Latest and is not a prerelease. Windows, Linux, and macOS binaries are attached.
+- A pushed version tag (`v*`, such as `v1.2.3`) publishes a release for that tag, also marked Latest, with the same binaries.
+- Pull requests only upload binaries as workflow artifacts. Open the pull request's checks, select the Build run, and download the artifact. The Windows executable is `sdrowssap-windows-x86_64.exe` (the release build, with the application icon).
 
 The program is named `sdrowssap` (`sdrowssap.exe` on Windows).
 
